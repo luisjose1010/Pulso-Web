@@ -115,5 +115,10 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/**/*.js": {
+      "includeFiles": "{src/library/catalog-id.ts,src/accounts/bounded-body.mjs,deployment/cloudflare/*.mjs}"
+    }
+  }
 }
