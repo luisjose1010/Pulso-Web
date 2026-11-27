@@ -1,4 +1,4 @@
-import {AccountFailure,type AccountProvider,type AccountUser,createAccountController} from './account-controller';
+import {AccountFailure,type AccountProvider,type AccountUser,createAccountController,LOCAL_ACCOUNT} from './account-controller';
 import {offlineAccountCache,coordinateAccountSessions} from './session-coordination';
 function checked(result:{error?:{code?:string}|null}){if(result.error)throw new AccountFailure(result.error.code??'NETWORK');}
 function userOf(value:unknown):AccountUser|null {
@@ -37,10 +37,14 @@ async function createProvider():Promise<AccountProvider>{
 }
 let knownUser:string|null|undefined,synchronization:ReturnType<typeof coordinateAccountSessions>|null=null;
 const cache=offlineAccountCache({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)});
+const LOCAL_PROFILE_FLAG='pulso:local-profile:v1';
+function rememberLocalProfile(local:boolean){try{if(local)localStorage.setItem(LOCAL_PROFILE_FLAG,'1');else localStorage.removeItem(LOCAL_PROFILE_FLAG);}catch{/* Private mode: online-only local profile. */}}
+function localProfileRemembered(){try{return localStorage.getItem(LOCAL_PROFILE_FLAG)==='1';}catch{return false;}}
 export const accountController=createAccountController({
- async config(){const r=await fetch('/account-config.json',{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(5000)});if(!r.ok)throw new AccountFailure('NETWORK');const raw=await r.text();if(raw.length>512)throw new AccountFailure('INVALID_RESPONSE');const v=JSON.parse(raw);if(v.version!==1||typeof v.enabled!=='boolean'||typeof v.google!=='boolean'||v.turnstileSiteKey!==undefined&&(typeof v.turnstileSiteKey!=='string'||!v.turnstileSiteKey||v.turnstileSiteKey.length>128))throw new AccountFailure('INVALID_RESPONSE');return v;},
+ async config(){const r=await fetch('/account-config.json',{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(5000)});if(!r.ok)throw new AccountFailure('NETWORK');const raw=await r.text();if(raw.length>512)throw new AccountFailure('INVALID_RESPONSE');const v=JSON.parse(raw);if(v.version!==1||typeof v.enabled!=='boolean'||typeof v.google!=='boolean'||v.turnstileSiteKey!==undefined&&(typeof v.turnstileSiteKey!=='string'||!v.turnstileSiteKey||v.turnstileSiteKey.length>128))throw new AccountFailure('INVALID_RESPONSE');rememberLocalProfile(v.local===true);return v;},
  provider:createProvider,
- offlineSession:()=>typeof navigator!=='undefined'&&navigator.onLine===false?cache.read():null,
+ // A local-profile deployment has no server session to lose: reopen it offline (or on a failing network) as the same profile.
+ offlineSession:()=>localProfileRemembered()?LOCAL_ACCOUNT:typeof navigator!=='undefined'&&navigator.onLine===false?cache.read():null,
  confirmed(user){cache.save(user);const next=user?.id??null;if(knownUser!==undefined&&knownUser!==next)synchronization?.notify();knownUser=next;},
 });
 export function announceAccountChange(){synchronization?.notify();}
