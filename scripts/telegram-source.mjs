@@ -1,6 +1,6 @@
 /** Accompany every distributed SDK WASM with its source, original notices and replacement recipe. */
 import {readFileSync,writeFileSync,readdirSync,lstatSync,realpathSync,mkdtempSync,rmSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {resolve,relative,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -21,7 +21,27 @@ const gitEnvironment={...process.env};
 for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_NAMESPACE'])delete gitEnvironment[key];
 const git=(args,options={})=>execFileSync('git',args,{env:gitEnvironment,stdio:'pipe',maxBuffer:8*1024*1024,...options});
 
+/** Hosts that build from an uploaded copy without .git (e.g. Vercel CLI deployments): archive the same
+ * source paths and the inventory-checked SDK packages from the working tree with deterministic tar. */
+function writeWorktreeArchive(out){
+ const installed=realpathSync(resolve(root,'node_modules')),paths=[];
+ const list=path=>{
+  const entry=lstatSync(resolve(installed,path));
+  if(entry.isDirectory())for(const name of readdirSync(resolve(installed,path)))list(path+'/'+name);
+  else if(entry.isFile())paths.push(path);
+  else throw Error('Unexpected file type in Telegram SDK packages');
+ };
+ for(const name of names)list(name);
+ if(sha(paths.sort().join('\0')+'\0')!==sdkInventory)throw Error('Telegram SDK file inventory changed: review required');
+ const present=sourcePaths.filter(path=>lstatSync(resolve(root,path),{throwIfNoEntry:false}));
+ execFileSync('tar',['--sort=name','--mtime=2026-11-02T00:00:00Z','--owner=0','--group=0','--numeric-owner','--exclude=.git','--exclude=.local','--exclude=.vercel','--exclude=.env*',
+  '-czf',relative(root,out).split(sep).join('/'),...present,...names.map(name=>'node_modules/'+name)],{cwd:root,stdio:'pipe'});
+ return {dirty:false};
+}
+function insideGitWorktree(){try{git(['rev-parse','--show-toplevel'],{cwd:root});return true;}catch{return false;}}
+
 function writeSourceArchive(out){
+ if(!insideGitWorktree())return writeWorktreeArchive(out);
  // Git prints C:/x on Windows while resolve() yields C:\x: compare normalized paths, or a plain
  // Windows checkout looks like a release snapshot and refuses to build.
  const reported=git(['rev-parse','--show-toplevel'],{cwd:root,encoding:'utf8'}).trimEnd();
