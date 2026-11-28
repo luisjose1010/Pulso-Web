@@ -8,11 +8,17 @@ export function useLongPress({onLongPress,disabled=false,delayMs=450,moveToleran
  useEffect(()=>()=>{clear();if(reset.current!==null)clearTimeout(reset.current);},[]);
  useEffect(()=>{if(disabled)clear();},[disabled]);
  return {
-  onPointerDown:(event:PointerEvent<HTMLElement>)=>{if(disabled||!event.isPrimary||(event.pointerType==='mouse'&&event.button!==0))return;const target=event.target;if(target instanceof Element&&target.closest('.track-actions-trigger,dialog,button:not(.collection-track-main):not(.album-track-main),a,input,select,summary'))return;clear();if(reset.current!==null)clearTimeout(reset.current);triggered.current=false;start.current={x:event.clientX,y:event.clientY,id:event.pointerId,touch:event.pointerType==='touch'};timer.current=setTimeout(()=>{timer.current=null;triggered.current=true;reset.current=setTimeout(()=>{triggered.current=false;},1000);callback.current();},delayMs);},
+  onPointerDown:(event:PointerEvent<HTMLElement>)=>{if(disabled||!event.isPrimary||(event.pointerType==='mouse'&&event.button!==0))return;const target=event.target;if(target instanceof Element&&target.closest('.track-actions-trigger,dialog,button:not(.collection-track-main):not(.album-track-main):not(.long-press-main),a,input,select,summary'))return;clear();if(reset.current!==null)clearTimeout(reset.current);triggered.current=false;start.current={x:event.clientX,y:event.clientY,id:event.pointerId,touch:event.pointerType==='touch'};timer.current=setTimeout(()=>{timer.current=null;triggered.current=true;reset.current=setTimeout(()=>{triggered.current=false;},1000);callback.current();},delayMs);},
   onPointerMove:(event:PointerEvent<HTMLElement>)=>{const point=start.current;if(point&&point.id===event.pointerId&&Math.hypot(event.clientX-point.x,event.clientY-point.y)>moveTolerancePx)clear();},
   onPointerUp:()=>{clear();if(triggered.current){if(reset.current!==null)clearTimeout(reset.current);reset.current=setTimeout(()=>{triggered.current=false;},500);}},
   onPointerCancel:()=>{clear();triggered.current=false;},
   onClickCapture:(event:MouseEvent<HTMLElement>)=>{if(event.target instanceof Element&&event.target.closest('dialog,.track-actions-trigger'))return;if(triggered.current){event.preventDefault();event.stopPropagation();triggered.current=false;if(reset.current!==null)clearTimeout(reset.current);}},
-  onContextMenu:(event:MouseEvent<HTMLElement>)=>{if(triggered.current||start.current?.touch)event.preventDefault();},
+  onContextMenu:(event:MouseEvent<HTMLElement>)=>{
+   if(triggered.current||start.current?.touch){event.preventDefault();return;}
+   // Desktop secondary click: open the row menu instead of the browser menu, except on fields and links.
+   const target=event.target;
+   if(disabled||target instanceof Element&&target.closest('dialog,input,textarea,select,a[href],[contenteditable]'))return;
+   event.preventDefault();callback.current();
+  },
  };
 }

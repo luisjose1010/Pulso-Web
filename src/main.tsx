@@ -1709,12 +1709,20 @@ function App(){
   const disabled=!owner||busy||collectionBlocked();
   return <div className="player-queue">{queueInsertions.pendingCount>0&&<div><p className="pulso-visually-hidden" role="status">{queueInsertions.pendingCount} adiciones pendientes; la reproducción sigue disponible.</p><button onClick={()=>queueInsertions.cancelAll('user')}>Detener adiciones pendientes</button></div>}{queueInsertionUncertain&&<p className="pulso-visually-hidden" role="alert">No se ha confirmado el cierre de algunos recursos. Espera antes de iniciar otra operación; conserva tus archivos originales.</p>}<button disabled={!owner||busy||copyRemovalBlocked()||queueInsertionUncertain||!player.entries.length} onClick={()=>{if(replacementCurrent())void clearQueue();}}>Vaciar cola</button><ol>{order.map((entry,index)=>{
    const current=entry.id===currentId;
-   return <li key={entry.id}>
-    <button aria-current={current?'true':undefined} disabled={disabled} onClick={()=>{if(playCurrent()&&owner&&!busy&&!collectionBlocked()){cancelSelectedSongIntent();player.select(player.entries.findIndex(value=>value.id===entry.id),true);}}}>{entry.title}</button>
+   const position=order.findIndex(value=>value.id===currentId);
+   // Same one-step moves as the arrows, repeated: Player.moveEntry keeps its own shuffle/lock checks.
+   const moveBy=(steps:number)=>{if(!playCurrent()||collectionBlocked())return;for(let i=0;i<Math.abs(steps);i++)player.moveEntry(entry.id,steps<0?-1:1);};
+   return <LongPressTrackRow key={entry.id} pending={false}>{signal=><>
+    <button className="long-press-main" aria-current={current?'true':undefined} disabled={disabled} onClick={()=>{if(playCurrent()&&owner&&!busy&&!collectionBlocked()){cancelSelectedSongIntent();player.select(player.entries.findIndex(value=>value.id===entry.id),true);}}}>{entry.title}</button>
     <span className="player-queue__actions"><button aria-label={`Subir en cola ${entry.title}`} disabled={disabled||index===0||index-1<=lockedThrough} onClick={()=>{if(playCurrent()&&!collectionBlocked())player.moveEntry(entry.id,-1);}}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
     <button aria-label={`Bajar en cola ${entry.title}`} disabled={disabled||index<=lockedThrough||index===order.length-1} onClick={()=>{if(playCurrent()&&!collectionBlocked())player.moveEntry(entry.id,1);}}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
     <button aria-label={`Quitar de cola ${entry.title}`} disabled={disabled||current} onClick={()=>{if(playCurrent()&&!collectionBlocked())player.removeFuture(entry.id);}}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></span>
-   </li>;
+    <TrackActionsMenu openSignal={signal} title={entry.title} label={`Opciones de cola de ${entry.title}`} active={!disabled&&playerOpen}>
+     <button type="button" data-menu-dismiss-after="true" disabled={disabled||current||index<=position+1||index-1<=lockedThrough} onClick={()=>moveBy(position+1-index)}>Reproducir a continuación</button>
+     <button type="button" data-menu-dismiss-after="true" disabled={disabled||current||index<=lockedThrough||index===order.length-1} onClick={()=>moveBy(order.length-1-index)}>Mover al final de la cola</button>
+     <button type="button" data-menu-dismiss-after="true" disabled={disabled||current} onClick={()=>{if(playCurrent()&&!collectionBlocked())player.removeFuture(entry.id);}}>Quitar de la cola</button>
+    </TrackActionsMenu>
+   </>}</LongPressTrackRow>;
   })}</ol></div>;
  };
  const notice=<>
@@ -1835,6 +1843,9 @@ function App(){
  {selected&&<button disabled={!canOrganize||addedTrackIds.has(track.id)} onClick={()=>void viewAct(current=>addTrackToLibrary(track.id,current))}>
   {addedTrackIds.has(track.id)?'En Biblioteca':'Añadir a Biblioteca'}
  </button>}
+ {trackAvailability(track,availability)==='available'
+  ?<button type="button" disabled={!canOrganize||!removalEligibleTracks.has(track.id)} onClick={event=>openRemoval(track,trackActionOpener(event.currentTarget))}>Quitar descarga</button>
+  :<button type="button" data-menu-dismiss-after="true" disabled={!canOrganize} onClick={()=>requestLibraryDownload([track.id],track.title)}>Descargar esta canción</button>}
  {selected&&<button type="button" data-menu-dismiss-after="true" onClick={()=>requestLibraryTrackReview(track.id,track.title)}>Revisar descarga de esta canción</button>}
  {selected&&<details><summary>Corregir identificación</summary><form key={track.revision} onSubmit={event=>{
   event.preventDefault();

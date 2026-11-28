@@ -14,8 +14,10 @@ import {LOCAL_ACCOUNT} from '../../src/accounts/account-controller.ts';
 const ws={dir:await mkdtemp(resolve(process.env.PULSO_TEST_TMP_DIR??tmpdir(),'pulso-youtube-import-'))},report={steps:[],errors:[]};
 const account=LOCAL_ACCOUNT.id,audioTrack='11111111-1111-4111-8111-111111111112',assetId='11111111-1111-4111-8111-111111111113';
 const listId='PLymdogRYFRdJDRc2TzZnE5OCw-sRpyXEm';
-const fixture={name:'H I G H & T R I P',total:15,truncated:false,items:[
+const fixture={name:'H I G H & T R I P',total:17,truncated:false,items:[
  {title:'Copia guardada',channel:'Artista local - Topic'},
+ {title:'Copia dos',channel:'Artista local - Topic'},
+ {title:'Copia tres',channel:'Artista local - Topic'},
  {title:'Artista dos - Canción nueva (Official Video)',channel:'Canal de fans'},
  {title:'Tercera canción',channel:'Grupo Tres'},
  // Ten more so the in-playlist search (shown above 10 songs) is exercised.
@@ -89,13 +91,18 @@ try{
   const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',wav))].map(x=>x.toString(16).padStart(2,'0')).join('');
   const db=await new Promise((ok,ko)=>{const q=indexedDB.open('pulso-web-local-v1');q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error);});
   try{const tx=db.transaction(['tracks','assets','chunks'],'readwrite'),saved=new Promise((ok,ko)=>{tx.oncomplete=ok;tx.onabort=()=>ko(tx.error);});
-   tx.objectStore('tracks').put({id:audioTrack,accountId:account,title:'Copia guardada',artist:'Artista local',album:null,duration:3,favorite:false,revision:1,
-    createdAt:new Date().toISOString(),manualOverrides:{},assetId,audioFingerprint:{algorithm:'sha256',sha256,bytes:wav.length}},audioTrack);
-   tx.objectStore('assets').put({id:assetId,namespace:'local',storageKey:assetId,bytes:wav.length,sha256,mime:'audio/wav',chunks:1,state:'complete',revision:1,chunkSize:65536,backend:'idb',retention:'kept'},assetId);
-   tx.objectStore('chunks').put(wav,[assetId,0]);await saved;}finally{db.close();}
+   // Three downloaded songs (same WAV, own asset each) so a real 3-entry queue can be built.
+   const seed=[[audioTrack,assetId,'Copia guardada'],['11111111-1111-4111-8111-111111111114','11111111-1111-4111-8111-111111111115','Copia dos'],['11111111-1111-4111-8111-111111111116','11111111-1111-4111-8111-111111111117','Copia tres']];
+   for(const [trackId,asset,title] of seed){
+    tx.objectStore('tracks').put({id:trackId,accountId:account,title,artist:'Artista local',album:null,duration:3,favorite:false,revision:1,
+     createdAt:new Date().toISOString(),manualOverrides:{},assetId:asset,audioFingerprint:{algorithm:'sha256',sha256,bytes:wav.length}},trackId);
+    tx.objectStore('assets').put({id:asset,namespace:'local',storageKey:asset,bytes:wav.length,sha256,mime:'audio/wav',chunks:1,state:'complete',revision:1,chunkSize:65536,backend:'idb',retention:'kept'},asset);
+    tx.objectStore('chunks').put(wav,[asset,0]);
+   }
+   await saved;}finally{db.close();}
  },{account,audioTrack,assetId});
  await page.reload();await page.waitForLoadState('networkidle');
- step('canción ya descargada sembrada');
+ step('3 canciones ya descargadas sembradas');
 
  await button('Configuración').click();
  await page.getByLabel('Enlace de la playlist',{exact:true}).fill(`https://www.youtube.com/playlist?list=${listId}`);
@@ -104,17 +111,17 @@ try{
  await result.waitFor();
  const text=await result.innerText();report.result=text;
  assert.equal(youtubeCalls,1);
- assert.ok(text.includes('13 canciones · 1 ya descargada'),text);
+ assert.ok(text.includes('15 canciones · 3 ya descargadas'),text);
  assert.ok(text.includes('Descargando 12 en segundo plano'),text);
  assert.ok(text.includes('1 repetida · 1 video que no parece canción'),text);
- step('importar enlace: 13 canciones, 1 reutilizada, 12 a descargar, repetida y short descartados');
+ step('importar enlace: 15 canciones, 3 reutilizadas, 12 a descargar, repetida y short descartados');
 
  const saved=await stored(),list=saved.lists.find(l=>l.name===fixture.name);
  assert.ok(list,'playlist creada');
  const songs=list.entries.map(({trackId})=>saved.tracks.find(t=>t.id===trackId));
- assert.equal(songs.length,13);
- assert.deepEqual(songs.slice(0,3).map(t=>[t.artist,t.title]),[['Artista local','Copia guardada'],['Artista dos','Canción nueva'],['Grupo Tres','Tercera canción']]);
- assert.equal(songs[0].id,audioTrack);assert.ok(songs.slice(1).every(t=>t.assetId===null&&t.accountId===account));
+ assert.equal(songs.length,15);
+ assert.deepEqual(songs.slice(0,5).map(t=>[t.artist,t.title]),[['Artista local','Copia guardada'],['Artista local','Copia dos'],['Artista local','Copia tres'],['Artista dos','Canción nueva'],['Grupo Tres','Tercera canción']]);
+ assert.equal(songs[0].id,audioTrack);assert.ok(songs.slice(3).every(t=>t.assetId===null&&t.accountId===account));
  step('playlist guardada en Biblioteca con la copia existente reutilizada');
 
  const checkpoint=await page.waitForFunction(key=>localStorage.getItem(key),'pulso:library-download:v1:'+account,{timeout:15000}).then(h=>h.jsonValue());
@@ -135,16 +142,18 @@ try{
  await button('Importar playlist').click();await page.getByText('lista actualizada').waitFor();
  assert.equal((await stored()).lists.filter(l=>l.name===fixture.name).length,1);
  step('reimportar actualiza la misma playlist');
+ // Re-import also retries the missing songs; let that run finish (a single-song download waits for it).
+ await page.waitForFunction(key=>!localStorage.getItem(key),'pulso:library-download:v1:'+account,{timeout:120000});
 
  await button('Abrir playlist').click();
  await page.getByRole('heading',{name:fixture.name}).waitFor();
  const titles=()=>page.locator('.library-detail .tracks > li strong').allTextContents();
- assert.deepEqual((await titles()).slice(0,3),['Copia guardada','Canción nueva','Tercera canción']);
- assert.equal((await titles()).length,13);
- step('abrir playlist muestra las 13 canciones');
+ assert.deepEqual((await titles()).slice(0,5),['Copia guardada','Copia dos','Copia tres','Canción nueva','Tercera canción']);
+ assert.equal((await titles()).length,15);
+ step('abrir playlist muestra las 15 canciones');
  const search=page.getByLabel('Buscar en esta playlist');
  await search.fill('tercera');
- await page.getByText('1 de 13 canciones').waitFor();
+ await page.getByText('1 de 15 canciones').waitFor();
  assert.deepEqual(await titles(),['Tercera canción']);
  await search.fill('banda 7');
  assert.deepEqual(await titles(),['Relleno 7']);
@@ -152,8 +161,54 @@ try{
  await page.getByText('Ninguna canción coincide con «no existe esta».').waitFor();
  assert.equal((await titles()).length,0);
  await button('Ver todas').click();
- assert.equal((await titles()).length,13);
+ assert.equal((await titles()).length,15);
  step('buscar dentro de la playlist filtra por título y artista; sin resultados lo dice; «Ver todas» lo quita');
+
+ // Right click (desktop) opens the same menu as a long press.
+ const exact=title=>new RegExp('^'+title+'$');
+ const row=title=>page.locator('.library-detail .tracks > li').filter({has:page.locator('strong',{hasText:exact(title)})});
+ const menu=()=>page.locator('dialog[open]');
+ await row('Copia dos').click({button:'right'});
+ await menu().getByText('Reproducir a continuación',{exact:true}).waitFor();
+ assert.ok(await menu().getByText('Quitar descarga',{exact:true}).isEnabled(),'quitar descarga disponible en una descargada');
+ assert.equal(await menu().getByText('Descargar esta canción',{exact:true}).count(),0);
+ await page.keyboard.press('Escape');await menu().waitFor({state:'detached'}).catch(()=>{});
+ step('clic derecho en una descargada: reproducir a continuación, al final de la cola y quitar descarga');
+ const before=await page.evaluate(()=>window.dockTexts.length);
+ await row('Canción nueva').click({button:'right'});
+ await menu().getByText('Descargar esta canción',{exact:true}).click();
+ await page.waitForFunction(n=>window.dockTexts.slice(n).some(t=>/0 de 1 guardada/.test(t)),before,{timeout:60000});
+ report.singleDock=(await page.evaluate(n=>window.dockTexts.slice(n),before)).join(' || ').slice(0,300);
+ step('descargar solo una canción desde su menú (las demás no se tocan)');
+
+ // Queue: play the playlist (3 local copies), open the queue and reorder from the row menu.
+ await page.getByRole('button',{name:'Reproducir playlist'}).first().click();
+ await page.getByRole('button',{name:'Abrir reproductor desde minirreproductor'}).click();
+ await page.getByRole('button',{name:'Cola'}).click();
+ const queue=()=>page.evaluate(()=>[...document.querySelectorAll('.player-queue ol > li > button:first-child')].map(b=>b.textContent).join('|'));
+ await page.waitForFunction(()=>document.querySelectorAll('.player-queue ol > li').length===3);
+ assert.equal(await queue(),'Copia guardada|Copia dos|Copia tres');
+ const queueRow=title=>page.locator('.player-queue ol > li').filter({has:page.locator('button:first-child',{hasText:exact(title)})});
+ await queueRow('Copia tres').click({button:'right'});
+ await menu().getByText('Reproducir a continuación',{exact:true}).click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.player-queue ol > li > button:first-child')].map(b=>b.textContent).join('|')==='Copia guardada|Copia tres|Copia dos');
+ await queueRow('Copia tres').click({button:'right'});
+ await menu().getByText('Mover al final de la cola',{exact:true}).click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.player-queue ol > li > button:first-child')].map(b=>b.textContent).join('|')==='Copia guardada|Copia dos|Copia tres');
+ step('cola: clic derecho → reproducir a continuación y mover al final reordenan');
+ // Touch (Android): press and hold a queue row opens the same menu, and the tap does not also play it.
+ const playingBefore=await page.evaluate(()=>document.querySelector('.player-queue ol > li > button[aria-current="true"]')?.textContent);
+ await queueRow('Copia dos').locator('button').first().evaluate(async element=>{
+  const r=element.getBoundingClientRect(),at={clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true,pointerId:7,pointerType:'touch',isPrimary:true,button:0};
+  element.dispatchEvent(new PointerEvent('pointerdown',at));
+  await new Promise(done=>setTimeout(done,650));
+  element.dispatchEvent(new PointerEvent('pointerup',at));
+  element.dispatchEvent(new MouseEvent('click',{...at}));
+ });
+ await menu().getByText('Mover al final de la cola',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>document.querySelector('.player-queue ol > li > button[aria-current="true"]')?.textContent),playingBefore,'mantener pulsado no cambia la canción en curso');
+ await page.keyboard.press('Escape');
+ step('táctil: mantener pulsado en la cola abre el menú sin reproducir esa canción');
 
  // Offline: close the app (as when the phone kills the tab) and open it again with no network.
  await context.setOffline(true);
