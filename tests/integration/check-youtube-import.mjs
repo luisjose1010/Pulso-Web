@@ -14,10 +14,12 @@ import {LOCAL_ACCOUNT} from '../../src/accounts/account-controller.ts';
 const ws={dir:await mkdtemp(resolve(process.env.PULSO_TEST_TMP_DIR??tmpdir(),'pulso-youtube-import-'))},report={steps:[],errors:[]};
 const account=LOCAL_ACCOUNT.id,audioTrack='11111111-1111-4111-8111-111111111112',assetId='11111111-1111-4111-8111-111111111113';
 const listId='PLymdogRYFRdJDRc2TzZnE5OCw-sRpyXEm';
-const fixture={name:'H I G H & T R I P',total:5,truncated:false,items:[
+const fixture={name:'H I G H & T R I P',total:15,truncated:false,items:[
  {title:'Copia guardada',channel:'Artista local - Topic'},
  {title:'Artista dos - Canción nueva (Official Video)',channel:'Canal de fans'},
  {title:'Tercera canción',channel:'Grupo Tres'},
+ // Ten more so the in-playlist search (shown above 10 songs) is exercised.
+ ...Array.from({length:10},(_,i)=>({title:`Relleno ${i+1}`,channel:`Banda ${i+1} - Topic`})),
  {title:'Copia guardada',channel:'Artista local - Topic'},
  {title:'¿Quién programó este juego? #shorts',channel:'Clips'},
 ]};
@@ -102,15 +104,16 @@ try{
  await result.waitFor();
  const text=await result.innerText();report.result=text;
  assert.equal(youtubeCalls,1);
- assert.ok(text.includes('3 canciones · 1 ya descargada'),text);
- assert.ok(text.includes('Descargando 2 en segundo plano'),text);
+ assert.ok(text.includes('13 canciones · 1 ya descargada'),text);
+ assert.ok(text.includes('Descargando 12 en segundo plano'),text);
  assert.ok(text.includes('1 repetida · 1 video que no parece canción'),text);
- step('importar enlace: 3 canciones, 1 reutilizada, 2 a descargar, repetida y short descartados');
+ step('importar enlace: 13 canciones, 1 reutilizada, 12 a descargar, repetida y short descartados');
 
  const saved=await stored(),list=saved.lists.find(l=>l.name===fixture.name);
  assert.ok(list,'playlist creada');
  const songs=list.entries.map(({trackId})=>saved.tracks.find(t=>t.id===trackId));
- assert.deepEqual(songs.map(t=>[t.artist,t.title]),[['Artista local','Copia guardada'],['Artista dos','Canción nueva'],['Grupo Tres','Tercera canción']]);
+ assert.equal(songs.length,13);
+ assert.deepEqual(songs.slice(0,3).map(t=>[t.artist,t.title]),[['Artista local','Copia guardada'],['Artista dos','Canción nueva'],['Grupo Tres','Tercera canción']]);
  assert.equal(songs[0].id,audioTrack);assert.ok(songs.slice(1).every(t=>t.assetId===null&&t.accountId===account));
  step('playlist guardada en Biblioteca con la copia existente reutilizada');
 
@@ -118,15 +121,15 @@ try{
  const cp=JSON.parse(checkpoint);report.checkpoint={title:cp.title,autoResume:cp.autoResume};
  assert.equal(cp.title,fixture.name);
  step('descarga de la playlist iniciada sola (checkpoint con reanudación automática)');
- await page.waitForFunction(()=>window.dockTexts.some(t=>t.includes('0 de 2 guardadas')&&t.includes('2 no disponibles')),null,{timeout:30000}).catch(()=>{});
+ await page.waitForFunction(()=>window.dockTexts.some(t=>t.includes('0 de 12 guardadas')&&t.includes('12 no disponibles')),null,{timeout:90000}).catch(()=>{});
  await page.waitForFunction(key=>!localStorage.getItem(key),'pulso:library-download:v1:'+account,{timeout:30000}).catch(()=>{});
  report.dock=(await page.evaluate(()=>window.dockTexts)).join(' || ').slice(0,600);
  report.checkpointLater=await page.evaluate(key=>localStorage.getItem(key),'pulso:library-download:v1:'+account);
  console.log('dock:',report.dock,'\ncheckpoint:',report.checkpointLater);
  // With no real bot both new songs fail: the run must try every one of them and finish, not stop at the first.
- assert.ok(report.dock.includes('0 de 2 guardadas')&&report.dock.includes('2 no disponibles'),report.dock);
+ assert.ok(report.dock.includes('0 de 12 guardadas')&&report.dock.includes('12 no disponibles'),report.dock);
  assert.equal(report.checkpointLater,null);
- step('una canción que falla no detiene la descarga: se intentan todas y el lote termina');
+ step('canciones que fallan no detienen la descarga: se intentan las 12 y el lote termina');
 
  // Re-import updates the same playlist instead of duplicating it.
  await button('Importar playlist').click();await page.getByText('lista actualizada').waitFor();
@@ -135,8 +138,22 @@ try{
 
  await button('Abrir playlist').click();
  await page.getByRole('heading',{name:fixture.name}).waitFor();
- assert.deepEqual(await page.locator('.library-detail .tracks > li strong').allTextContents(),['Copia guardada','Canción nueva','Tercera canción']);
- step('abrir playlist muestra las 3 canciones');
+ const titles=()=>page.locator('.library-detail .tracks > li strong').allTextContents();
+ assert.deepEqual((await titles()).slice(0,3),['Copia guardada','Canción nueva','Tercera canción']);
+ assert.equal((await titles()).length,13);
+ step('abrir playlist muestra las 13 canciones');
+ const search=page.getByLabel('Buscar en esta playlist');
+ await search.fill('tercera');
+ await page.getByText('1 de 13 canciones').waitFor();
+ assert.deepEqual(await titles(),['Tercera canción']);
+ await search.fill('banda 7');
+ assert.deepEqual(await titles(),['Relleno 7']);
+ await search.fill('no existe esta');
+ await page.getByText('Ninguna canción coincide con «no existe esta».').waitFor();
+ assert.equal((await titles()).length,0);
+ await button('Ver todas').click();
+ assert.equal((await titles()).length,13);
+ step('buscar dentro de la playlist filtra por título y artista; sin resultados lo dice; «Ver todas» lo quita');
 
  // Offline: close the app (as when the phone kills the tab) and open it again with no network.
  await context.setOffline(true);

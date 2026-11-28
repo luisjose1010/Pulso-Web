@@ -98,3 +98,10 @@
 .library-detail .tracks .collection-track-art-wrap { position:relative; width:48px; height:48px; border-radius:.3rem; }
 .library-detail .tracks li[data-track-pending="true"] .collection-track-main { opacity:.65; }
 .collection-track-download { width:13px; height:13px; vertical-align:-2px; margin-inline-end:.25rem; }
+/* In-collection search: always visible above long lists so 1000-song playlists don't need scrolling. */
+.collection-search { display:grid;gap:.4rem;margin:.75rem 0 .5rem; }
+.collection-search label { font-weight:600;color:var(--pulso-foreground); }
+.collection-search__field { display:flex;gap:.5rem;min-width:0; }
+.collection-search__field input { flex:1;min-width:0;min-height:44px;padding:.6rem .8rem;font:inherit;color:inherit;background:var(--pulso-surface);border:1px solid var(--pulso-border);border-radius:.6rem; }
+.collection-search__field button { min-height:44px;padding:.6rem .9rem;font:inherit;color:inherit;background:var(--pulso-soft);border:1px solid var(--pulso-border);border-radius:.6rem;cursor:pointer; }
+.collection-search p { margin:0;color:var(--pulso-muted);font-size:.9rem; }
